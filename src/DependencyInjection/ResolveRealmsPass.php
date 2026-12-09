@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Vinh0809it\KeycloakBundle\DependencyInjection;
 
 use Vinh0809it\KeycloakBundle\KeycloakBundle;
+use Vinh0809it\KeycloakBundle\Security\RealmTokenHandlerFactory;
 use Vinh0809it\KeycloakBundle\Security\DevTokenHandler;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
@@ -63,6 +64,13 @@ final class ResolveRealmsPass implements CompilerPassInterface
             self::resolveRealmResolvers($container, $firewall, $realms, [] === $names ? [KeycloakBundle::realmName($realms, null, '')] : $names);
             $handler->setArgument('$audience', $handler->getArgument('$audience') ?? $audience
                 ?? throw new InvalidConfigurationException(\sprintf('security.firewalls.%s.keycloak needs an "audience", or keycloak one.', $firewall)));
+            $leeway = $handler->getArgument('$leeway') ?? $container->getParameter(KeycloakBundle::LEEWAY_PARAMETER);
+            $enforceAtJwtType = $handler->getArgument('$enforceAtJwtType') ?? $container->getParameter(KeycloakBundle::ENFORCE_AT_JWT_TYPE_PARAMETER);
+            if ((0 !== $leeway || true === $enforceAtJwtType) && !RealmTokenHandlerFactory::verifierOptionsSupported()) {
+                throw new InvalidConfigurationException(\sprintf('security.firewalls.%s.keycloak: "leeway" and "enforce_at_jwt_type" need symfony/security-http 8.2 or later.', $firewall));
+            }
+            $handler->setArgument('$leeway', $leeway);
+            $handler->setArgument('$enforceAtJwtType', $enforceAtJwtType);
 
             if ([] !== $devTokens) {
                 $container->register(KeycloakBundle::DEV_TOKEN_HANDLER.$firewall, DevTokenHandler::class)

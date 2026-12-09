@@ -7,6 +7,23 @@ backward compatibility; each such break is listed here.
 
 ## [Unreleased]
 
+### Added
+
+- `leeway`: seconds of clock difference tolerated on `exp`, `nbf` and `iat`, under `keycloak` and
+  per firewall. It needs `symfony/security-http` 8.2.
+- `enforce_at_jwt_type`: require the `at+jwt` `typ` header of RFC 9068, under `keycloak` and per
+  firewall; off by default, as Keycloak sends `JWT` unless a client asks otherwise. It needs
+  `symfony/security-http` 8.2.
+- `KeycloakStub::sign()` takes header fields as its second argument.
+- Symfony 8.2 in the CI matrix, and the integration suite against a real Keycloak on it; Keycloak
+  26.8 in the integration matrix.
+
+### Fixed
+
+- On Symfony 8.2, every firewall's token handler was built with a deprecation ("Not passing a value
+  for the `$enforceAtJwtType` argument"), and Symfony 9.0 would require `at+jwt`, which Keycloak's
+  tokens do not carry by default. The bundle passes the setting explicitly.
+
 ## [0.6.0] - 2026-11-19
 
 ### Changed

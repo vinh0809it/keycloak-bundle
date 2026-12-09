@@ -47,6 +47,37 @@ final class KeycloakBundleTest extends TestCase
         self::assertSame('my-api', $handler->getArgument('$audience'));
     }
 
+    public function testLeewayAndAtJwtTypeComeFromKeycloakUnlessAFirewallSetsItsOwn(): void
+    {
+        if (!RealmTokenHandlerFactory::verifierOptionsSupported()) {
+            self::markTestSkipped('This symfony/security-http has no time drift nor at+jwt check (8.2 on).');
+        }
+        $container = self::build('dev', self::REALM + ['leeway' => 10, 'enforce_at_jwt_type' => true], [
+            'main' => ['resolvers' => ['default' => 'r']],
+            'api' => ['resolvers' => ['default' => 'r'], 'leeway' => 0, 'enforce_at_jwt_type' => false],
+        ]);
+
+        $main = $container->getDefinition(KeycloakBundle::TOKEN_HANDLER.'main');
+        self::assertSame([10, true], [$main->getArgument('$leeway'), $main->getArgument('$enforceAtJwtType')]);
+        $api = $container->getDefinition(KeycloakBundle::TOKEN_HANDLER.'api');
+        self::assertSame([0, false], [$api->getArgument('$leeway'), $api->getArgument('$enforceAtJwtType')]);
+        self::assertSame([0, false], [
+            self::build('dev', self::REALM, ['main' => ['resolvers' => ['default' => 'r']]])->getDefinition(KeycloakBundle::TOKEN_HANDLER.'main')->getArgument('$leeway'),
+            self::build('dev', self::REALM, ['main' => ['resolvers' => ['default' => 'r']]])->getDefinition(KeycloakBundle::TOKEN_HANDLER.'main')->getArgument('$enforceAtJwtType'),
+        ], 'neither by default');
+    }
+
+    public function testLeewayOnASymfonyWithoutItIsAConfigurationError(): void
+    {
+        if (RealmTokenHandlerFactory::verifierOptionsSupported()) {
+            self::markTestSkipped('This symfony/security-http has the time drift and at+jwt check.');
+        }
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('need symfony/security-http 8.2');
+        self::build('dev', self::REALM + ['leeway' => 10], ['main' => ['resolvers' => ['default' => 'r']]]);
+    }
+
     public function testEachFirewallAcceptsTheRealmsItNames(): void
     {
         $container = self::build('dev', [

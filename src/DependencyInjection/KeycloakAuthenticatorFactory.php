@@ -71,6 +71,15 @@ final class KeycloakAuthenticatorFactory implements StatelessAuthenticatorFactor
                     ->info('The keycloak realms whose tokens this firewall accepts; may be left out when only one is declared.')
                     ->scalarPrototype()->end()
                 ->end()
+                ->integerNode('leeway')
+                    ->info('Seconds of clock difference tolerated on `exp`, `nbf` and `iat` here; defaults to keycloak.leeway.')
+                    ->min(0)
+                    ->defaultNull()
+                ->end()
+                ->booleanNode('enforce_at_jwt_type')
+                    ->info('Whether a token\'s `typ` header must be `at+jwt` here; defaults to keycloak.enforce_at_jwt_type.')
+                    ->defaultNull()
+                ->end()
                 ->scalarNode('audience')
                     ->info('The `aud` a token must carry here; defaults to keycloak.audience.')
                     ->defaultNull()
@@ -167,7 +176,7 @@ final class KeycloakAuthenticatorFactory implements StatelessAuthenticatorFactor
     }
 
     /**
-     * @param array{realms: list<string>, audience: ?string, resolvers: array{default: ?string, by_client: array<string, string>, by_realm: array<string, array{default: ?string, by_client: array<string, string>}>}, other_issuers: list<array{url: string, issuer: ?string, resolver: string}>, cookie: ?string, token_extractors: list<string>, success_handler: ?string, failure_handler: ?string} $config
+     * @param array{realms: list<string>, audience: ?string, leeway: ?int, enforce_at_jwt_type: ?bool, resolvers: array{default: ?string, by_client: array<string, string>, by_realm: array<string, array{default: ?string, by_client: array<string, string>}>}, other_issuers: list<array{url: string, issuer: ?string, resolver: string}>, cookie: ?string, token_extractors: list<string>, success_handler: ?string, failure_handler: ?string} $config
      */
     public function createAuthenticator(ContainerBuilder $container, string $firewallName, array $config, ?string $userProviderId): string
     {
@@ -182,6 +191,8 @@ final class KeycloakAuthenticatorFactory implements StatelessAuthenticatorFactor
                 // Realm names and the firewall's own audience until ResolveRealmsPass, which knows the realms.
                 '$realms' => $config['realms'],
                 '$audience' => $config['audience'],
+                '$leeway' => $config['leeway'],
+                '$enforceAtJwtType' => $config['enforce_at_jwt_type'],
                 '$logger' => new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 '$otherIssuers' => array_map(static fn (array $provider): array => ['url' => $provider['url'], 'issuer' => $provider['issuer']], $config['other_issuers']),
             ])

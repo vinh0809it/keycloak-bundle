@@ -99,6 +99,8 @@ final class KeycloakBundle extends AbstractBundle
     public const AUDIENCE_PARAMETER = '.keycloak.audience';
     public const DEV_TOKENS_PARAMETER = '.keycloak.dev_tokens';
     public const PER_ISSUER_KEYS_PARAMETER = '.keycloak.per_issuer_keys';
+    public const LEEWAY_PARAMETER = '.keycloak.leeway';
+    public const ENFORCE_AT_JWT_TYPE_PARAMETER = '.keycloak.enforce_at_jwt_type';
 
     /** Where a firewall's handler caches its realms' discovered configuration and keys. */
     public static function discoveryCacheKey(string $firewall): string
@@ -162,6 +164,15 @@ final class KeycloakBundle extends AbstractBundle
                 ->scalarNode('audience')
                     ->info('The `aud` a token must carry to be accepted, for every keycloak firewall that does not set its own.')
                     ->defaultNull()
+                ->end()
+                ->integerNode('leeway')
+                    ->info('Seconds of clock difference tolerated on `exp`, `nbf` and `iat`, for every keycloak firewall that does not set its own. Needs symfony/security-http 8.2 to be other than 0.')
+                    ->min(0)
+                    ->defaultValue(0)
+                ->end()
+                ->booleanNode('enforce_at_jwt_type')
+                    ->info('Whether an access token\'s `typ` header must be `at+jwt` (RFC 9068), for every keycloak firewall that does not set its own. Keycloak sends `JWT` unless the client asks for `at+jwt`. Needs symfony/security-http 8.2 to be true.')
+                    ->defaultFalse()
                 ->end()
                 ->arrayNode('algorithms')
                     ->info('Signature algorithms accepted on access tokens.')
@@ -268,6 +279,8 @@ final class KeycloakBundle extends AbstractBundle
      * @param array{
      *     realms: array<string, array{url: string, issuer: ?string}>,
      *     audience: ?string,
+     *     leeway: int,
+     *     enforce_at_jwt_type: bool,
      *     algorithms: list<string>,
      *     discovery_cache: string,
      *     http_client: string,
@@ -299,6 +312,8 @@ final class KeycloakBundle extends AbstractBundle
 
         $builder->setParameter(self::REALMS_PARAMETER, $realms);
         $builder->setParameter(self::AUDIENCE_PARAMETER, $config['audience']);
+        $builder->setParameter(self::LEEWAY_PARAMETER, $config['leeway']);
+        $builder->setParameter(self::ENFORCE_AT_JWT_TYPE_PARAMETER, $config['enforce_at_jwt_type']);
         $builder->setParameter(self::DEV_TOKENS_PARAMETER, $config['dev_tokens']);
         $builder->setParameter(self::PER_ISSUER_KEYS_PARAMETER, RealmTokenHandlerFactory::perIssuerKeys());
 

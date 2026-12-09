@@ -71,6 +71,8 @@ final class RealmTokenHandlerFactory
         ?LoggerInterface $logger = null,
         array $otherIssuers = [],
         ?bool $perIssuerKeys = null,
+        int $leeway = 0,
+        bool $enforceAtJwtType = false,
     ): AccessTokenHandlerInterface {
         $realmIssuers = array_values(array_map(self::issuer(...), array_filter($realms, static fn (array $realm): bool => '' !== $realm['url'])));
         $realms = array_values(array_filter([...$realms, ...$otherIssuers], static fn (array $realm): bool => '' !== $realm['url']));
@@ -90,7 +92,8 @@ final class RealmTokenHandlerFactory
             };
         }
 
-        $handler = new OidcTokenHandler($algorithms, null, $audience, array_map(self::issuer(...), $realms), 'sub', $logger);
+        $options = self::verifierOptionsSupported() ? ['allowedTimeDrift' => $leeway, 'enforceAtJwtType' => $enforceAtJwtType] : [];
+        $handler = new OidcTokenHandler($algorithms, null, $audience, array_map(self::issuer(...), $realms), 'sub', $logger, ...$options);
         $handler->enableDiscovery($discoveryCache, array_map(static fn (array $realm): HttpClientInterface => $http->withOptions(['base_uri' => rtrim($realm['url'], '/').'/']), $realms), $cacheKey);
 
         // Symfony caches one provider's keys under the key itself, several under ".issuer_keysets".
@@ -98,6 +101,18 @@ final class RealmTokenHandlerFactory
             new KeyRotationTokenHandler($handler, $discoveryCache, [$cacheKey, $cacheKey.'.issuer_keysets'], $cacheKey.'.refetched', $logger),
             $realmIssuers,
         );
+    }
+
+    /** Whether the installed `OidcTokenHandler` takes a time drift and an `at+jwt` check: from 8.2 on. */
+    public static function verifierOptionsSupported(): bool
+    {
+        foreach ((new \ReflectionMethod(OidcTokenHandler::class, '__construct'))->getParameters() as $parameter) {
+            if ('enforceAtJwtType' === $parameter->getName()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
