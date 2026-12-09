@@ -22,6 +22,7 @@ jobs:
           - { php: '8.3', symfony: '7.4.*' }
           - { php: '8.4', symfony: '7.4.*' }
           - { php: '8.4', symfony: '8.0.*', insecure: true }
+          - { php: '8.4', symfony: '8.1.*' }
           - { php: '8.4', symfony: '8.*' }
           - { php: '8.5', symfony: '8.*' }
 
@@ -56,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        keycloak: ['26.5.5', '26.7.2']
+        keycloak: ['26.5.5', '26.7.2', '26.8.2']
 
     steps:
       - uses: actions/checkout@v5

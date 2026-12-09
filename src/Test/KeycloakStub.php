@@ -167,11 +167,12 @@ class KeycloakStub
 
     /**
      * A token the verifier accepts: $claims signed with the realm's key, `iss`, `iat` and `exp`
-     * filled in when absent.
+     * filled in when absent, and $header over the signature's own (`typ` => `at+jwt`, say).
      *
-     * @param array<string, mixed> $claims
+     * @param array<string, mixed>  $claims
+     * @param array<string, string> $header
      */
-    final public function sign(array $claims): string
+    final public function sign(array $claims, array $header = []): string
     {
         $now = time();
         $payload = $claims + ['iss' => $this->issuer(), 'iat' => $now, 'exp' => $now + 300];
@@ -179,7 +180,7 @@ class KeycloakStub
         $jws = (new JWSBuilder(new AlgorithmManager([new RS256()])))
             ->create()
             ->withPayload((string) json_encode($payload, \JSON_THROW_ON_ERROR))
-            ->addSignature($this->key(), ['alg' => 'RS256', 'kid' => $this->key()->get('kid')])
+            ->addSignature($this->key(), $header + ['alg' => 'RS256', 'kid' => $this->key()->get('kid')])
             ->build();
 
         return (new CompactSerializer())->serialize($jws);

@@ -18,8 +18,8 @@ firewall's own part as its `keycloak` authenticator in `security.yaml`.
 | | Supported | Tested in CI |
 |---|---|---|
 | PHP | 8.2+ | 8.2, 8.3, 8.4, 8.5 |
-| Symfony | 7.4.13+, 8.0.13+ | 7.4 (lowest and latest dependencies), 8.0, 8.1 |
-| Keycloak | 26 | 26.5, 26.7, against a real server |
+| Symfony | 7.4.13+, 8.0.13+ | 7.4 (lowest and latest dependencies), 8.0, 8.1, 8.2 |
+| Keycloak | 26 | 26.5, 26.7, 26.8, against a real server |
 
 The floor is `symfony/security-http` 7.4.13 / 8.0.13, below which Symfony's `oidc` handler accepts
 tokens missing `aud`, `iss` or `exp` (CVE-2026-45069). Symfony 8.0 is end of life and every 8.0
@@ -31,6 +31,10 @@ security blocking is turned off; prefer 8.1.
 token against the keys of every provider on the firewall, whatever its `iss`, so whoever holds the
 private key of one provider can sign tokens claiming another. The bundle still runs on them and logs
 a warning, once per process, when such a firewall is built.
+
+**`leeway` and `enforce_at_jwt_type`** need `symfony/security-http` 8.2, whose `oidc` handler takes
+them; on an earlier release, setting either is a configuration error rather than a setting that does
+nothing.
 
 ## Install
 
@@ -142,6 +146,8 @@ keycloak:
             url: '%env(KEYCLOAK_BASE_URI)%'  # how this service reaches the realm
             issuer: '%env(KEYCLOAK_ISSUER)%' # only when tokens name a different (public) URL
     audience: my-api
+    # leeway: 30                             # seconds of clock difference tolerated on exp, nbf and iat (Symfony 8.2)
+    # enforce_at_jwt_type: true              # require the at+jwt typ header (RFC 9068), once the realm's clients send it (Symfony 8.2)
     session_cookies:                         # optional: the cookies this service keeps a browser's session in
         access: { name: app_at, domain: '%env(WEB_COOKIE_DOMAIN)%' }   # path /, same_site lax
         refresh: { name: app_rt, path: /web, same_site: strict }        # optional; path required: the refresh and logout routes
@@ -177,6 +183,8 @@ security:
                 #                            # instead of cookie: extractor ids, tried in order
                 # realms: [customers]         # with several realms
                 # audience: ...              # to override keycloak.audience
+                # leeway: 30                 # to override keycloak.leeway
+                # enforce_at_jwt_type: true  # to override keycloak.enforce_at_jwt_type
                 # other_issuers: [{ url, issuer, resolver }]   # OpenID providers other than the realms
                 # success_handler: App\Security\OnSuccess   # AuthenticationSuccessHandlerInterface
                 # failure_handler: App\Security\OnFailure   # AuthenticationFailureHandlerInterface; default a 401
@@ -521,9 +529,17 @@ asked as its second argument, and `KeycloakStub::$requests` records each request
 
 ## Known limitations
 
-- **Clock skew.** Symfony's `oidc` handler checks `iat`, `nbf` and `exp` with no leeway and offers no
-  option for one, so a node whose clock lags the realm's refuses a fresh token as issued in the
-  future. Keep the clocks in sync; a firewall that must tolerate drift keeps its own authenticator.
+- **Clock skew before Symfony 8.2.** Symfony's `oidc` handler checks `iat`, `nbf` and `exp` with no
+  leeway before 8.2, so a node whose clock lags the realm's refuses a fresh token as issued in the
+  future. Keep the clocks in sync, or move to 8.2 and set `leeway`.
+- **`at+jwt`.** Keycloak signs access tokens with the `typ` header `JWT` unless a client asks for
+  `at+jwt` (RFC 9068), so `enforce_at_jwt_type` is off by default. Symfony 9.0 turns its own check
+  on by default; the bundle passes the setting explicitly, so a firewall keeps it off until you turn
+  it on. The bundle's own check of the `typ` claim (`Bearer`, against ID and logout tokens) is
+  another, which stays on.
+- **Session-based browser login.** `keycloak.browser_login.<name>` keeps nothing on the server.
+  An app that signs users in to a Symfony session can use Symfony 8.2's own `oidc_login`
+  authenticator instead, and this bundle's firewall for its API.
 - **Concurrent refreshes.** With the realm's *Revoke Refresh Token* on, a refresh token works once:
   two tabs refreshing at the same moment race, and the loser's refresh is refused, which reads as a
   logout. Refresh from one place (a shared promise in the web app), or leave the setting off.

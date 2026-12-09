@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Vinh0809it\KeycloakBundle\Tests\Unit\Security;
 
 use Vinh0809it\KeycloakBundle\Security\RealmTokenHandlerFactory;
+use Vinh0809it\KeycloakBundle\Test\KeycloakStub;
 use Jose\Component\Core\AlgorithmManager;
 use Jose\Component\Signature\Algorithm\RS256;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -94,5 +95,69 @@ final class RealmTokenHandlerFactoryTest extends TestCase
         RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), new MockHttpClient(), new ArrayAdapter(), 'key', $realms, 'api', $logger, $other, false);
         RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), new MockHttpClient(), new ArrayAdapter(), 'key', $realms, 'api', $logger, $other, false);
         self::assertSame(['warning'], $logger->warnings);
+    }
+
+    public function testATimeDriftWithinTheLeewayIsTolerated(): void
+    {
+        self::requireVerifierOptions();
+        [$http, $stub] = self::realm();
+        $token = $stub->sign(['sub' => 's', 'aud' => 'api', 'iat' => time() + 20]);
+
+        $tolerant = RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), $http, new ArrayAdapter(), 'key', [['url' => self::REALM, 'issuer' => null]], 'api', leeway: 30);
+        self::assertSame('s', $tolerant->getUserBadgeFrom($token)->getUserIdentifier());
+
+        $strict = RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), $http, new ArrayAdapter(), 'key', [['url' => self::REALM, 'issuer' => null]], 'api');
+        $this->expectException(BadCredentialsException::class);
+        $strict->getUserBadgeFrom($token);
+    }
+
+    public function testAnAtJwtTypeIsRequiredOnlyWhenEnforced(): void
+    {
+        self::requireVerifierOptions();
+        [$http, $stub] = self::realm();
+        $jwt = $stub->sign(['sub' => 's', 'aud' => 'api'], ['typ' => 'JWT']);
+        $atJwt = $stub->sign(['sub' => 's', 'aud' => 'api'], ['typ' => 'at+jwt']);
+
+        $lenient = RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), $http, new ArrayAdapter(), 'key', [['url' => self::REALM, 'issuer' => null]], 'api');
+        self::assertSame('s', $lenient->getUserBadgeFrom($jwt)->getUserIdentifier(), 'Keycloak sends typ JWT unless the client asks for at+jwt');
+
+        $enforcing = RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), $http, new ArrayAdapter(), 'key', [['url' => self::REALM, 'issuer' => null]], 'api', enforceAtJwtType: true);
+        self::assertSame('s', $enforcing->getUserBadgeFrom($atJwt)->getUserIdentifier());
+        $this->expectException(BadCredentialsException::class);
+        $enforcing->getUserBadgeFrom($jwt);
+    }
+
+    public function testTheHandlerIsBuiltWithoutADeprecation(): void
+    {
+        $deprecations = [];
+        set_error_handler(static function (int $level, string $message) use (&$deprecations): bool {
+            $deprecations[] = $message;
+
+            return true;
+        }, \E_USER_DEPRECATED);
+        try {
+            RealmTokenHandlerFactory::create(new AlgorithmManager([new RS256()]), new MockHttpClient(), new ArrayAdapter(), 'key', [['url' => self::REALM, 'issuer' => null]], 'api');
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame([], $deprecations);
+    }
+
+    private const REALM = 'https://keycloak.test/realms/drift';
+
+    /** @return array{MockHttpClient, KeycloakStub} */
+    private static function realm(): array
+    {
+        $stub = new KeycloakStub(self::REALM, sys_get_temp_dir().'/keycloak-bundle-test/drift', new ArrayAdapter());
+
+        return [new MockHttpClient($stub), $stub];
+    }
+
+    private static function requireVerifierOptions(): void
+    {
+        if (!RealmTokenHandlerFactory::verifierOptionsSupported()) {
+            self::markTestSkipped('This symfony/security-http has no time drift nor at+jwt check (8.2 on).');
+        }
     }
 }
