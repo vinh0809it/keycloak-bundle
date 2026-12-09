@@ -7,6 +7,8 @@ backward compatibility; each such break is listed here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
 ### Added
 
 - `leeway`: seconds of clock difference tolerated on `exp`, `nbf` and `iat`, under `keycloak` and
@@ -181,7 +183,8 @@ First release. PHP 8.3+, Symfony 7.4.20+ or 8.1.8+, tested against Keycloak 26.
 - `KeycloakStub`: a test realm with discovery, JWKS, signed tokens and hooks for custom grants and
   endpoints.
 
-[Unreleased]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.3.0...v0.4.0
