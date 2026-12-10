@@ -127,13 +127,17 @@ and anything else gets a 401.
   takes `mobile-app~42` as `azp: mobile-app, sub: 42`). A pattern needs a character no JWT holds
   outside its placeholders, such as `~` or `:`. Allowed only in the `dev` and `test` environments,
   with debug on.
+- **`keycloak.backchannel_logout`**, when `backchannel_logout` is set: the `LogoutTokenVerifier` of
+  the logout tokens the realm posts when a session of one of the followed clients ends. See
+  *Back-channel logout*.
 - **`keycloak.client.<name>`** and **`keycloak.browser_login.<name>`** for each entry under
   `clients`, and **`keycloak.service_token.<name>`** for one with a secret. Nothing is registered
   when `clients` is empty. See *Calling the realm* and *Browser login*.
 - **`Vinh0809it\KeycloakBundle\Test\KeycloakStub`**: the realm for a test suite. Discovery, a JWKS the real
   verifier checks against, signed tokens, the client-credentials grant, and hooks for the app's own
   grants (`onGrant()`, or `grant()` in a subclass) and SPI endpoints (`on()`), a key rotation
-  (`rotateKey()`) and an outage (`failWith()`, `recover()`).
+  (`rotateKey()`), an outage (`failWith()`, `recover()`) and a back-channel logout token
+  (`logoutToken()`).
   **`KeycloakStubRouter`** puts several of them behind one `mock_response_factory`.
 
 ## Configuration reference
@@ -156,6 +160,9 @@ keycloak:
         service: { id: my-service, secret: '%env(SERVICE_CLIENT_SECRET)%', token_cache: cache.app }
         web: { id: web-app, secret: '%env(WEB_CLIENT_SECRET)%' }
         # web: { ..., browser_login: { return_origins: [https://web.example.com], cookie: { name: web_login, path: /auth } } }
+    backchannel_logout:                      # optional: follow sessions that end at the realm
+        clients: [mobile-app, web-app]       # the clients whose logout tokens are accepted
+        # realm: main                        # needed when several realms are declared
     # algorithms: [RS256]                    # RS*, PS* or ES*; anything else is refused
 
 when@dev:
@@ -455,6 +462,49 @@ then fails. The login cookie's name (`keycloak_login_<name>` by default), path a
 under `clients.<name>.browser_login.cookie`; its path must cover the callback. The ID token is not
 verified, so there is no `nonce`: the session is the access and refresh tokens, which the firewall
 verifies on each request.
+
+## Back-channel logout
+
+An access token verifies offline until it expires, so a session that ends at the realm (signed out
+in the admin console, logged out on one device) goes on being accepted for the token's lifetime.
+With OpenID Connect Back-Channel Logout the realm posts a signed `logout_token` to the app when a
+session ends, and the app refuses that session's tokens from then on, by the `sid` they carry.
+
+On each followed client in Keycloak set "Backchannel logout URL" to the app's route, reachable from
+Keycloak (an in-cluster address will do), and turn "Backchannel logout session required" on so the
+token names the `sid`. Keycloak posts once, without retrying, and not for "Sign out all active
+sessions", a revocation policy or a disabled user. Then:
+
+```yaml
+keycloak:
+    backchannel_logout:
+        clients: [mobile-app, web-app]
+```
+
+The route is the app's, and public: the token is its only credential, and `verify()` refuses
+anything that is not a logout token the realm signed for one of the clients (its signature, `iss`,
+`iat`, `exp`, `aud`, the logout event, a `sid`, no `nonce`). What a revoked session is, and where
+it is kept, is the app's too:
+
+```php
+#[Route('/keycloak/backchannel-logout', methods: ['POST'])]
+public function backchannelLogout(Request $request, LogoutTokenVerifier $verifier): Response
+{
+    try {
+        $ended = $verifier->verify($request->request->getString('logout_token'));
+    } catch (InvalidLogoutTokenException $e) {
+        $this->logger->warning('Refused a back-channel logout: '.$e->getMessage());
+
+        return new Response('', 400, ['Cache-Control' => 'no-store']);
+    }
+    $this->revokedSessions->add($ended->sid);   // and refuse a token whose `sid` is in it
+
+    return new Response('', 200, ['Cache-Control' => 'no-store']);
+}
+```
+
+A realm whose keys cannot be fetched is a `KeycloakUnavailableException`, a server error. Keep a
+revoked `sid` at least as long as an access token lives.
 
 ## Extending with a Keycloak SPI
 

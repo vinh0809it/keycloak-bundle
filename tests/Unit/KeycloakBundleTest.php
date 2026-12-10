@@ -15,6 +15,7 @@ use Vinh0809it\KeycloakBundle\DependencyInjection\ResolveRealmsPass;
 use Vinh0809it\KeycloakBundle\KeycloakBundle;
 use Vinh0809it\KeycloakBundle\Security\ClaimsUserProvider;
 use Vinh0809it\KeycloakBundle\Security\DevTokenHandler;
+use Vinh0809it\KeycloakBundle\Security\LogoutTokenVerifier;
 use Vinh0809it\KeycloakBundle\Security\RealmTokenHandlerFactory;
 use Vinh0809it\KeycloakBundle\Session\BrowserLogin;
 use Vinh0809it\KeycloakBundle\Session\SessionCookies;
@@ -305,6 +306,37 @@ final class KeycloakBundleTest extends TestCase
         $admin = $container->getDefinition(KeycloakBundle::BROWSER_LOGIN.'admin');
         self::assertSame(['admin_login', '/admin', 'app.test', 'lax'], $admin->getArgument(1)->getArguments());
         self::assertSame(['https://admin.app.test'], $admin->getArgument(3));
+    }
+
+    public function testBackChannelLogoutVerifiesTheRealmsTokensForTheClientsItFollows(): void
+    {
+        $container = self::build('dev', self::REALM_WITH_ISSUER + ['leeway' => 30, 'backchannel_logout' => ['clients' => ['app', 'web', 'app']]]);
+
+        $verifier = $container->getDefinition(KeycloakBundle::BACKCHANNEL_LOGOUT);
+        self::assertSame([LogoutTokenVerifier::class, 'create'], $verifier->getFactory());
+        self::assertSame(['url' => '%env(KEYCLOAK_BASE_URI)%', 'issuer' => 'https://sso.example/realms/customers'], $verifier->getArgument(3));
+        self::assertSame(['app', 'web'], $verifier->getArgument(4));
+        self::assertSame(30, $verifier->getArgument(5), 'the same leeway as the firewalls');
+        self::assertSame(KeycloakBundle::BACKCHANNEL_LOGOUT, (string) $container->getAlias(LogoutTokenVerifier::class));
+        self::assertFalse(self::build('dev', self::REALM)->hasDefinition(KeycloakBundle::BACKCHANNEL_LOGOUT));
+    }
+
+    public function testBackChannelLogoutNamesItsRealmWhenThereAreSeveral(): void
+    {
+        $realms = ['realms' => ['customers' => ['url' => 'http://kc/realms/customers'], 'staff' => ['url' => 'http://kc/realms/staff']]];
+
+        self::assertSame('http://kc/realms/staff', self::build('dev', $realms + ['backchannel_logout' => ['realm' => 'staff', 'clients' => ['portal']]])->getDefinition(KeycloakBundle::BACKCHANNEL_LOGOUT)->getArgument(3)['url']);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('keycloak.backchannel_logout must name its realm');
+        self::build('dev', $realms + ['backchannel_logout' => ['clients' => ['portal']]]);
+    }
+
+    public function testBackChannelLogoutFollowsAtLeastOneClient(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+
+        self::build('dev', self::REALM + ['backchannel_logout' => ['clients' => []]]);
     }
 
     public function testTheFirewallsHandlersAreWrappedAsSecurityBundleWrapsItsOwn(): void

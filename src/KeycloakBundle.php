@@ -13,6 +13,7 @@ use Vinh0809it\KeycloakBundle\Client\ServiceToken;
 use Vinh0809it\KeycloakBundle\DependencyInjection\KeycloakAuthenticatorFactory;
 use Vinh0809it\KeycloakBundle\DependencyInjection\ResolveRealmsPass;
 use Vinh0809it\KeycloakBundle\Security\DevTokenHandler;
+use Vinh0809it\KeycloakBundle\Security\LogoutTokenVerifier;
 use Vinh0809it\KeycloakBundle\Security\RealmTokenHandlerFactory;
 use Jose\Component\Core\AlgorithmManager;
 use Vinh0809it\KeycloakBundle\Session\BrowserLogin;
@@ -23,6 +24,7 @@ use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\DependencyInjection\Reference;
@@ -48,6 +50,8 @@ use Symfony\Component\Security\Http\AccessToken\HeaderAccessTokenExtractor;
  *    `keycloak.service_token.<name>` for one with a secret. Each autowires by name
  *    (`KeycloakClient $<name>Client`, `BrowserLogin $<name>Login`, `ServiceToken $<name>Token`),
  *    and by its bare type when it is the only one.
+ *  - `keycloak.backchannel_logout`: when `backchannel_logout` is set, the {@see LogoutTokenVerifier}
+ *    of the logout tokens its realm posts for its clients' sessions.
  *  - `dev_tokens`: bearers in front of every keycloak firewall's verifier, literal or with `{claim}`
  *    placeholders, answering with configured claims. Refused in `prod`.
  *
@@ -93,6 +97,7 @@ final class KeycloakBundle extends AbstractBundle
     public const SIGNATURE_ALGORITHMS = 'keycloak.signature_algorithms';
     public const HTTP_CLIENT = 'keycloak.http_client';
     public const DISCOVERY_CACHE = 'keycloak.discovery_cache';
+    public const BACKCHANNEL_LOGOUT = 'keycloak.backchannel_logout';
 
     /** What {@see ResolveRealmsPass} completes the firewalls' handlers with. */
     public const REALMS_PARAMETER = '.keycloak.realms';
@@ -219,6 +224,22 @@ final class KeycloakBundle extends AbstractBundle
                             ->end())
                     ->end()
                 ->end()
+                ->arrayNode('backchannel_logout')
+                    ->info('Follow sessions that end at the realm (OpenID Connect Back-Channel Logout): registers keycloak.backchannel_logout, the LogoutTokenVerifier of the logout tokens it posts. The route is the app\'s.')
+                    ->canBeUnset()
+                    ->children()
+                        ->scalarNode('realm')
+                            ->info('The realm whose logout tokens are verified; may be left out when only one realm is declared.')
+                            ->defaultNull()
+                        ->end()
+                        ->arrayNode('clients')
+                            ->info('The client ids whose sessions are followed: a logout token is accepted only when its "aud" names one. Each needs "Backchannel logout session required" on, for the "sid".')
+                            ->isRequired()
+                            ->requiresAtLeastOneElement()
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
+                    ->end()
+                ->end()
                 ->arrayNode('clients')
                     ->info('Keycloak clients this service calls a realm as; registers keycloak.client.<name> and keycloak.browser_login.<name>, and keycloak.service_token.<name> for a confidential one.')
                     ->normalizeKeys(false)
@@ -285,6 +306,7 @@ final class KeycloakBundle extends AbstractBundle
      *     discovery_cache: string,
      *     http_client: string,
      *     dev_tokens: array<string, array<string, mixed>>,
+     *     backchannel_logout?: array{realm: ?string, clients: list<string>},
      *     session_cookies?: array{access: array{name: string, path: string, domain: ?string, same_site: string}, refresh?: array{name: string, path: string, domain: ?string, same_site: string, session_lifetime: ?int}},
      *     clients: array<string, array{realm: ?string, id: ?string, secret: ?string, token_cache: ?string, browser_login: array{return_origins: list<string>, cookie: array{name: ?string, path: string, domain: ?string}}}>
      * } $config
@@ -335,6 +357,22 @@ final class KeycloakBundle extends AbstractBundle
                     $refresh['session_lifetime'] ?? null,
                 ]);
             $builder->setAlias(SessionCookies::class, self::SESSION_COOKIES);
+        }
+
+        if (isset($config['backchannel_logout'])) {
+            $logout = $config['backchannel_logout'];
+            $builder->register(self::BACKCHANNEL_LOGOUT, LogoutTokenVerifier::class)
+                ->setFactory([LogoutTokenVerifier::class, 'create'])
+                ->setArguments([
+                    new Reference(self::SIGNATURE_ALGORITHMS),
+                    new Reference(self::HTTP_CLIENT),
+                    new Reference(self::DISCOVERY_CACHE),
+                    $realms[self::realmName($realms, $logout['realm'], 'keycloak.backchannel_logout')],
+                    array_values(array_unique($logout['clients'])),
+                    $config['leeway'],
+                    new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                ]);
+            $builder->setAlias(LogoutTokenVerifier::class, self::BACKCHANNEL_LOGOUT);
         }
 
         foreach ($config['clients'] as $name => $client) {
