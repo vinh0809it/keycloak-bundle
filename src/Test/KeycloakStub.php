@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Vinh0809it\KeycloakBundle\Test;
 
 use Vinh0809it\KeycloakBundle\KeycloakBundle;
+use Vinh0809it\KeycloakBundle\Security\LogoutTokenVerifier;
 use Jose\Component\Core\AlgorithmManager;
 use Jose\Component\Core\JWK;
 use Jose\Component\KeyManagement\JWKFactory;
@@ -184,6 +185,24 @@ class KeycloakStub
             ->build();
 
         return (new CompactSerializer())->serialize($jws);
+    }
+
+    /**
+     * The `logout_token` the realm posts to a back-channel logout URL when session $sid of
+     * $clientId ends, as Keycloak signs it; $claims overrides or adds to what it holds.
+     *
+     * @param array<string, mixed> $claims
+     */
+    final public function logoutToken(string $sid, string $clientId, ?string $sub = null, array $claims = []): string
+    {
+        return $this->sign($claims + array_filter([
+            'aud' => $clientId,
+            'sub' => $sub,
+            'sid' => $sid,
+            'typ' => 'Logout',
+            'jti' => bin2hex(random_bytes(8)),
+            'events' => [LogoutTokenVerifier::EVENT => new \stdClass()],
+        ], static fn (mixed $value): bool => null !== $value), ['typ' => 'logout+jwt']);
     }
 
     /**

@@ -7,6 +7,15 @@ backward compatibility; each such break is listed here.
 
 ## [Unreleased]
 
+### Added
+
+- `backchannel_logout`: OpenID Connect Back-Channel Logout. Registers `keycloak.backchannel_logout`,
+  a `LogoutTokenVerifier` whose `verify()` checks the `logout_token` a realm posts when a session of
+  one of the listed clients ends (signature with the realm's discovered keys, `iss`, `iat`, `exp`,
+  the client in `aud`, the logout event, a `sid`, no `nonce`) and returns the session that ended. The
+  route and the store of revoked sessions stay the app's.
+- `KeycloakStub::logoutToken()`: a logout token as the realm signs it.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

@@ -103,6 +103,31 @@ final class RealmTokenHandlerFactory
         );
     }
 
+    /**
+     * Symfony's `oidc` handler for the back-channel logout tokens one realm addresses to $clientId
+     * ({@see LogoutTokenVerifier}): its keys, `iss`, `iat` and `exp` as for an access token, the
+     * client in `aud`, and the session's `sid` as the identifier. No `at+jwt` check and no
+     * {@see AccessTokenTypeHandler}: a logout token is not an access token.
+     *
+     * @param array{url: string, issuer: ?string} $realm
+     */
+    public static function createForLogoutTokens(
+        AlgorithmManager $algorithms,
+        HttpClientInterface $http,
+        CacheInterface $discoveryCache,
+        string $cacheKey,
+        array $realm,
+        string $clientId,
+        ?LoggerInterface $logger = null,
+        int $leeway = 0,
+    ): AccessTokenHandlerInterface {
+        $options = self::verifierOptionsSupported() ? ['allowedTimeDrift' => $leeway, 'enforceAtJwtType' => false] : [];
+        $handler = new OidcTokenHandler($algorithms, null, $clientId, [self::issuer($realm)], 'sid', $logger, ...$options);
+        $handler->enableDiscovery($discoveryCache, [$http->withOptions(['base_uri' => rtrim($realm['url'], '/').'/'])], $cacheKey);
+
+        return new KeyRotationTokenHandler($handler, $discoveryCache, [$cacheKey, $cacheKey.'.issuer_keysets'], $cacheKey.'.refetched', $logger);
+    }
+
     /** Whether the installed `OidcTokenHandler` takes a time drift and an `at+jwt` check: from 8.2 on. */
     public static function verifierOptionsSupported(): bool
     {
