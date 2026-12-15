@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Vinh0809it\KeycloakBundle\Test;
 
+use Vinh0809it\KeycloakBundle\Client\KeycloakClient;
 use Vinh0809it\KeycloakBundle\KeycloakBundle;
 use Vinh0809it\KeycloakBundle\Security\LogoutTokenVerifier;
 use Jose\Component\Core\AlgorithmManager;
@@ -15,6 +16,7 @@ use Jose\Component\Core\JWK;
 use Jose\Component\KeyManagement\JWKFactory;
 use Jose\Component\Signature\Algorithm\RS256;
 use Jose\Component\Signature\JWSBuilder;
+use Jose\Component\Signature\JWSVerifier;
 use Jose\Component\Signature\Serializer\CompactSerializer;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -45,11 +47,22 @@ class KeycloakStub
     /** @var array<string, JWK> issuer => its signing key: each realm signs with its own */
     private static array $keys = [];
 
+    /**
+     * Every token exchange asked of a {@see exchangeClient()}, granted or not, with the claims of the
+     * subject token (empty when the realm did not sign it).
+     *
+     * @var list<array{client_id: string, audience: string, scope: ?string, subject: array<string, mixed>}>
+     */
+    public static array $exchanges = [];
+
     /** @var array<string, int> issuer => the status every request to it is answered with, while it is down */
     private static array $outages = [];
 
     /** @var array<string, array<string, mixed>> client id => the claims of its service account's token */
     private array $serviceClients = [];
+
+    /** @var array<string, array{audiences: array<string, ?string>, claims: array<string, mixed>}> client id => what it may exchange for */
+    private array $exchangeClients = [];
 
     /** @var list<array{string, string, callable(array<string, mixed>, array<string, mixed>): MockResponse}> method, path suffix, handler */
     private array $routes = [];
@@ -72,6 +85,7 @@ class KeycloakStub
     public static function reset(): void
     {
         self::$requests = [];
+        self::$exchanges = [];
         self::$outages = [];
     }
 
@@ -101,6 +115,25 @@ class KeycloakStub
     final public function serviceClient(string $clientId, array $claims): void
     {
         $this->serviceClients[$clientId] = $claims;
+    }
+
+    /**
+     * A confidential client allowed standard token exchange, as Keycloak applies the realm's rules:
+     * the subject token must be one this realm signed and name the client in `aud`, and $audiences
+     * maps each audience it may reach to the optional client scope that grants it, which the
+     * request must carry, or to null for one of its default scopes. The answer keeps the subject's
+     * `sub`, `sid` and `username`, with `aud` the audience alone, `azp` the client and $claims added
+     * (the claims the client's own scopes would put in). Every request is recorded in
+     * {@see $exchanges}. The client may be a {@see serviceClient()} too.
+     *
+     *     $realm->exchangeClient('my-api', ['other-api' => 'aud-other-api']);
+     *
+     * @param array<string, string|null> $audiences audience => its optional scope, or null
+     * @param array<string, mixed>       $claims
+     */
+    final public function exchangeClient(string $clientId, array $audiences, array $claims = []): void
+    {
+        $this->exchangeClients[$clientId] = ['audiences' => $audiences, 'claims' => $claims];
     }
 
     /**
@@ -239,6 +272,9 @@ class KeycloakStub
     private function token(array $form): MockResponse
     {
         $clientId = (string) ($form['client_id'] ?? '');
+        if (KeycloakClient::TOKEN_EXCHANGE === ($form['grant_type'] ?? null) && isset($this->exchangeClients[$clientId])) {
+            return $this->exchange($clientId, $form);
+        }
         $claims = $this->serviceClients[$clientId] ?? null;
 
         if (null !== $claims) {
@@ -259,6 +295,59 @@ class KeycloakStub
         }
 
         return $this->grant($form) ?? self::json(['error' => 'unauthorized_client'], 401);
+    }
+
+    /**
+     * @param array<string, mixed> $form
+     */
+    private function exchange(string $clientId, array $form): MockResponse
+    {
+        $audience = (string) ($form['audience'] ?? '');
+        $scope = '' !== (string) ($form['scope'] ?? '') ? (string) $form['scope'] : null;
+        $subject = $this->claimsOf((string) ($form['subject_token'] ?? ''));
+        self::$exchanges[] = ['client_id' => $clientId, 'audience' => $audience, 'scope' => $scope, 'subject' => $subject ?? []];
+
+        if ('' === (string) ($form['client_secret'] ?? '')) {
+            return self::json(['error' => 'unauthorized_client', 'error_description' => 'Invalid client or Invalid client credentials'], 401);
+        }
+        if (null === $subject || ($subject['exp'] ?? 0) <= time()) {
+            return self::json(['error' => 'invalid_request', 'error_description' => 'Invalid token'], 400);
+        }
+        if (!\in_array($clientId, (array) ($subject['aud'] ?? []), true)) {
+            return self::json(['error' => 'access_denied', 'error_description' => 'Client is not within the token audience'], 403);
+        }
+        $config = $this->exchangeClients[$clientId];
+        if (!\array_key_exists($audience, $config['audiences'])
+            || (null !== $config['audiences'][$audience] && !\in_array($config['audiences'][$audience], explode(' ', (string) $scope), true))) {
+            return self::json(['error' => 'invalid_request', 'error_description' => 'Requested audience not available: '.$audience], 400);
+        }
+
+        return self::json([
+            'access_token' => $this->sign(['aud' => [$audience], 'azp' => $clientId] + array_intersect_key($subject, array_flip(['sub', 'sid', 'username'])) + $config['claims']),
+            'token_type' => 'Bearer',
+            'expires_in' => 300,
+            'issued_token_type' => KeycloakClient::ACCESS_TOKEN_TYPE,
+        ]);
+    }
+
+    /**
+     * The claims of a token this realm signed, or null for anything else.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function claimsOf(string $token): ?array
+    {
+        try {
+            $jws = (new CompactSerializer())->unserialize($token);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (!(new JWSVerifier(new AlgorithmManager([new RS256()])))->verifyWithKey($jws, $this->key()->toPublic(), 0)) {
+            return null;
+        }
+        $claims = json_decode((string) $jws->getPayload(), true);
+
+        return \is_array($claims) && $this->issuer() === ($claims['iss'] ?? null) ? $claims : null;
     }
 
     private function key(): JWK

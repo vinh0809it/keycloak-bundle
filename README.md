@@ -343,11 +343,17 @@ $this->webClient->logout($refreshToken);
 $this->webClient->revoke($refreshToken);
 $this->webClient->userinfo($accessToken);                        // the user's claims; needs the openid scope
 $this->webClient->logoutUrl($afterLogout, $idToken);             // where a browser ends its SSO session
+$this->serviceClient->exchange($userToken, 'other-api', 'aud-other-api'); // the user's token for another audience
 
 // An SPI: a direct grant with its own fields, and the realm's own resources.
 $app->password($email, '', ['session' => $session, 'otp' => $otp]);
 $app->realm('POST', 'my-provider/send', ['json' => ['to' => $email]]);
 ```
+
+`exchange()` is Keycloak's standard token exchange (26.2+, RFC 8693): a user's access token that
+names this client in `aud`, traded for one of the same user (`sub`, `sid`) for another client of the
+realm, with `azp` this client. Pass the scope when the audience is an optional client scope of this
+client; Keycloak refuses it otherwise. The client needs *Standard token exchange* on in its settings.
 
 Failures say whose they are:
 
@@ -355,6 +361,7 @@ Failures say whose they are:
 |---|---|---|
 | `RequestRefusedException` | Keycloak refused the request (a spent code, an expired refresh token, a wrong OTP) | 401 to the caller |
 | `InvalidClientException` (a `RequestRefusedException`) | Keycloak refused THIS service's client (a wrong secret, a grant it may not use) | 502, never retry |
+| `ExchangeRefusedException` (a `RequestRefusedException`) | Keycloak refused a token exchange: the subject token does not name this client, the audience is not one it may reach or came without its scope, the subject token is expired | 401/403 to the caller, never retry |
 | `KeycloakUnavailableException` | unreachable, 5xx, or a success without a token | 502 |
 | `LoginFailedException` | a browser's login could not be completed (see *Browser login*) | start a new login |
 
@@ -572,6 +579,18 @@ With several realms, or another OpenID provider, give each its own stub and rout
 ```php
 $services->set(KeycloakStubRouter::class)->args([service(CustomersRealm::class), service(EmployeesRealm::class)]);
 // framework.http_client.mock_response_factory: Vinh0809it\KeycloakBundle\Test\KeycloakStubRouter
+```
+
+A client allowed token exchange is registered with the audiences it may reach, each with the optional
+scope that grants it or null for a default one. The stub applies Keycloak's rules (a token it signed,
+the client in its `aud`, the scope with its audience) and answers with the subject's `sub`, `sid`
+and `username` for the audience alone; `KeycloakStub::$exchanges` records every exchange asked:
+
+```php
+$this->exchangeClient('my-service', ['other-api' => 'aud-other-api'], ['merchants' => []]);
+
+self::assertSame('other-api', KeycloakStub::$exchanges[0]['audience']);
+self::assertSame($userSub, KeycloakStub::$exchanges[0]['subject']['sub']);
 ```
 
 Each request goes to the stub whose issuer URL it is under. A grant handler gets the stub that was
