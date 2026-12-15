@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Vinh0809it\KeycloakBundle\Client;
 
+use Vinh0809it\KeycloakBundle\Client\Exception\ExchangeRefusedException;
 use Vinh0809it\KeycloakBundle\Client\Exception\InvalidClientException;
 use Vinh0809it\KeycloakBundle\Client\Exception\KeycloakUnavailableException;
 use Vinh0809it\KeycloakBundle\Client\Exception\RequestRefusedException;
@@ -29,6 +30,9 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 final readonly class KeycloakClient
 {
+    public const TOKEN_EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange';
+    public const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
+
     private string $realm;
     private string $publicRealm;
 
@@ -138,6 +142,45 @@ final readonly class KeycloakClient
             'redirect_uri' => $redirectUri,
             'code_verifier' => $codeVerifier,
         ]);
+    }
+
+    /**
+     * Standard token exchange (Keycloak 26.2+, RFC 8693): $subjectToken, a user's access token that
+     * names this client in `aud`, for an access token of the same user (`sub`, `sid`) for
+     * $audience, with `azp` this client. $audience is a client id of the realm; $scope the optional
+     * client scope that grants it, when it is not a default scope of this client (Keycloak then
+     * refuses the audience without it). The answer has no refresh token unless the client asks for
+     * one in its own settings.
+     *
+     * @throws ExchangeRefusedException     Keycloak refused the exchange (the subject token, the audience or its scope)
+     * @throws InvalidClientException       this client's own credentials were refused
+     * @throws KeycloakUnavailableException
+     */
+    public function exchange(#[\SensitiveParameter] string $subjectToken, string $audience, ?string $scope = null): TokenSet
+    {
+        $grant = [
+            'grant_type' => self::TOKEN_EXCHANGE,
+            'subject_token' => $subjectToken,
+            'subject_token_type' => self::ACCESS_TOKEN_TYPE,
+            'requested_token_type' => self::ACCESS_TOKEN_TYPE,
+            'audience' => $audience,
+        ];
+        if (null !== $scope && '' !== $scope) {
+            $grant['scope'] = $scope;
+        }
+
+        try {
+            return $this->token($grant);
+        } catch (RequestRefusedException $e) {
+            // Keycloak answers this client's own bad credentials with a 401 (`unauthorized_client`),
+            // and an audience that is no client of the realm with a 400 `invalid_client`: only the
+            // status tells our configuration from a refused exchange.
+            if ($e instanceof InvalidClientException && 401 === $e->status) {
+                throw $e;
+            }
+
+            throw ExchangeRefusedException::from($e);
+        }
     }
 
     public function refresh(#[\SensitiveParameter] string $refreshToken): TokenSet

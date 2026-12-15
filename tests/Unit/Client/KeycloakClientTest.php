@@ -8,12 +8,14 @@ declare(strict_types=1);
 
 namespace Vinh0809it\KeycloakBundle\Tests\Unit\Client;
 
+use Vinh0809it\KeycloakBundle\Client\Exception\ExchangeRefusedException;
 use Vinh0809it\KeycloakBundle\Client\Exception\InvalidClientException;
 use Vinh0809it\KeycloakBundle\Client\Exception\KeycloakUnavailableException;
 use Vinh0809it\KeycloakBundle\Client\Exception\RequestRefusedException;
 use Vinh0809it\KeycloakBundle\Client\KeycloakClient;
 use Vinh0809it\KeycloakBundle\Client\ServiceToken;
 use Vinh0809it\KeycloakBundle\Test\KeycloakStub;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpClient\Exception\TransportException;
@@ -107,6 +109,107 @@ final class KeycloakClientTest extends TestCase
         $this->expectException(KeycloakUnavailableException::class);
 
         $this->answering(200, ['token_type' => 'Bearer'])->clientCredentials();
+    }
+
+    public function testAnExchangeSendsTheStandardFieldsAndKeepsTheUser(): void
+    {
+        $this->stub->exchangeClient('test-api', ['other-api' => null, 'scoped-api' => 'aud-scoped-api'], ['username' => 'overridden']);
+        $user = $this->stub->sign(['sub' => 'user-1', 'sid' => 'session-1', 'username' => 'alice', 'aud' => ['test-api'], 'azp' => 'web']);
+
+        $tokens = $this->client('test-api', 'secret')->exchange($user, 'other-api');
+
+        self::assertSame([
+            'grant_type' => KeycloakClient::TOKEN_EXCHANGE,
+            'subject_token' => $user,
+            'subject_token_type' => KeycloakClient::ACCESS_TOKEN_TYPE,
+            'requested_token_type' => KeycloakClient::ACCESS_TOKEN_TYPE,
+            'audience' => 'other-api',
+            'client_id' => 'test-api',
+            'client_secret' => 'secret',
+        ], array_diff_key(KeycloakStub::$requests[0], ['_path' => true, '_issuer' => true]), 'no scope field when none is asked');
+        $claims = self::claims($tokens->accessToken);
+        self::assertSame(['other-api'], $claims['aud']);
+        self::assertSame('test-api', $claims['azp']);
+        self::assertSame(['user-1', 'session-1', 'alice'], [$claims['sub'], $claims['sid'], $claims['username']], 'the subject\'s own claims win over the client\'s');
+        self::assertNull($tokens->refreshToken);
+
+        $this->client('test-api', 'secret')->exchange($user, 'scoped-api', 'aud-scoped-api');
+        self::assertSame('aud-scoped-api', KeycloakStub::$requests[1]['scope']);
+        self::assertSame(
+            [['test-api', 'other-api', null], ['test-api', 'scoped-api', 'aud-scoped-api']],
+            array_map(static fn (array $e): array => [$e['client_id'], $e['audience'], $e['scope']], KeycloakStub::$exchanges),
+        );
+        self::assertSame('user-1', KeycloakStub::$exchanges[0]['subject']['sub']);
+    }
+
+    /**
+     * @param array<string, mixed> $subject
+     */
+    #[DataProvider('refusedExchanges')]
+    public function testARefusedExchangeIsItsOwnFailure(array $subject, string $audience, ?string $scope, string $error): void
+    {
+        $this->stub->exchangeClient('test-api', ['other-api' => null, 'scoped-api' => 'aud-scoped-api']);
+        $token = [] === $subject ? 'not.a.token' : $this->stub->sign($subject);
+
+        try {
+            $this->client('test-api', 'secret')->exchange($token, $audience, $scope);
+            self::fail('the exchange is refused');
+        } catch (ExchangeRefusedException $e) {
+            self::assertSame($error, $e->error);
+        }
+        self::assertCount(1, KeycloakStub::$exchanges, 'a refused exchange is recorded too');
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string, ?string, string}>
+     */
+    public static function refusedExchanges(): iterable
+    {
+        $user = ['sub' => 'user-1', 'sid' => 'session-1', 'aud' => ['test-api']];
+
+        yield 'the client is not in the subject\'s aud' => [['aud' => ['web-api']] + $user, 'other-api', null, 'access_denied'];
+        yield 'an audience the client may not reach' => [$user, 'admin-api', null, 'invalid_request'];
+        yield 'an optional audience without its scope' => [$user, 'scoped-api', null, 'invalid_request'];
+        yield 'an expired subject token' => [['exp' => time() - 1] + $user, 'other-api', null, 'invalid_request'];
+        yield 'no token at all' => [[], 'other-api', null, 'invalid_request'];
+    }
+
+    public function testAnExchangeRefusesATokenAnotherRealmSigned(): void
+    {
+        $this->stub->exchangeClient('test-api', ['other-api' => null]);
+        $other = new KeycloakStub('https://keycloak.test/realms/other', sys_get_temp_dir().'/keycloak-bundle-test/client', new ArrayAdapter());
+
+        $this->expectException(ExchangeRefusedException::class);
+
+        $this->client('test-api', 'secret')->exchange($other->sign(['sub' => 'u', 'aud' => ['test-api']]), 'other-api');
+    }
+
+    public function testAnExchangeWithBadCredentialsIsOurConfiguration(): void
+    {
+        $this->stub->exchangeClient('test-api', ['other-api' => null]);
+
+        try {
+            $this->client('test-api', '')->exchange($this->stub->sign(['sub' => 'u', 'aud' => ['test-api']]), 'other-api');
+            self::fail('a client without its secret is refused');
+        } catch (InvalidClientException $e) {
+            self::assertNotInstanceOf(ExchangeRefusedException::class, $e);
+            self::assertSame(401, $e->status);
+        }
+    }
+
+    public function testAnAudienceThatIsNoClientIsARefusedExchangeNotOurCredentials(): void
+    {
+        // Keycloak's answer for an audience missing from the realm: invalid_client, but a 400.
+        $this->expectException(ExchangeRefusedException::class);
+
+        $this->answering(400, ['error' => 'invalid_client', 'error_description' => 'Audience not found'])->exchange('token', 'nobody');
+    }
+
+    public function testAnExchangeWhileKeycloakIsDownIsUnavailable(): void
+    {
+        $this->expectException(KeycloakUnavailableException::class);
+
+        $this->answering(503, [])->exchange('token', 'other-api');
     }
 
     public function testTheAuthorizationUrlIsTheBrowsersRealmWithPkce(): void
@@ -244,6 +347,14 @@ final class KeycloakClientTest extends TestCase
         (new ServiceToken($this->client('test-api', 'secret'), null, $cache, 'svc'))->get();
 
         self::assertCount(2, KeycloakStub::$requests, 'forgotten in the pool too, then shared again');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function claims(string $token): array
+    {
+        return json_decode(base64_decode(strtr(explode('.', $token)[1], '-_', '+/')), true);
     }
 
     private function client(string $id, ?string $secret): KeycloakClient

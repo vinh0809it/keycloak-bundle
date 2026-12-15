@@ -12,6 +12,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpFoundation\Request;
+use Vinh0809it\KeycloakBundle\Client\Exception\ExchangeRefusedException;
 use Vinh0809it\KeycloakBundle\Client\Exception\InvalidClientException;
 use Vinh0809it\KeycloakBundle\Client\Exception\RequestRefusedException;
 use Vinh0809it\KeycloakBundle\Client\KeycloakClient;
@@ -65,6 +66,44 @@ final class KeycloakRealmTest extends WebTestCase
         $tokens = $this->client('other-app')->password('alice', 'alice-password');
 
         self::assertSame(401, $this->whoami($tokens->accessToken));
+    }
+
+    public function testAUsersTokenIsExchangedForAnotherAudienceAsTheSameUser(): void
+    {
+        $user = $this->app()->password('alice', 'alice-password')->accessToken;
+        $api = $this->client('demo-api', 'demo-api-secret');
+
+        $exchanged = $api->exchange($user, 'demo-target');
+
+        $claims = self::claims($exchanged->accessToken);
+        self::assertSame('demo-target', $claims['aud']);
+        self::assertSame('demo-api', $claims['azp']);
+        self::assertSame(self::claims($user)['sub'], $claims['sub']);
+        self::assertSame(self::claims($user)['sid'], $claims['sid']);
+    }
+
+    public function testARefusedExchangeIsToldApartFromBadCredentials(): void
+    {
+        $user = $this->app()->password('alice', 'alice-password')->accessToken;
+        $refusals = [
+            'an audience the client may not reach' => fn () => $this->client('demo-api', 'demo-api-secret')->exchange($user, 'demo-service'),
+            'an audience that is no client' => fn () => $this->client('demo-api', 'demo-api-secret')->exchange($user, 'nobody'),
+            'a token that does not name the client' => fn () => $this->client('demo-api', 'demo-api-secret')->exchange($this->client('other-app')->password('alice', 'alice-password')->accessToken, 'demo-target'),
+        ];
+        foreach ($refusals as $case => $exchange) {
+            try {
+                $exchange();
+                self::fail($case.' is refused');
+            } catch (ExchangeRefusedException) {
+            }
+        }
+
+        try {
+            $this->client('demo-api', 'wrong')->exchange($user, 'demo-target');
+            self::fail('a wrong secret is refused');
+        } catch (InvalidClientException $e) {
+            self::assertNotInstanceOf(ExchangeRefusedException::class, $e);
+        }
     }
 
     public function testATamperedTokenIsRefused(): void
@@ -191,6 +230,17 @@ final class KeycloakRealmTest extends WebTestCase
         self::assertStringStartsWith('http://localhost/callback?', $callback);
 
         return $callback;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function claims(string $token): array
+    {
+        $claims = json_decode((string) base64_decode(strtr(explode('.', $token)[1], '-_', '+/')), true);
+        \assert(\is_array($claims));
+
+        return $claims;
     }
 
     private function app(): KeycloakClient

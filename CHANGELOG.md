@@ -7,6 +7,19 @@ backward compatibility; each such break is listed here.
 
 ## [Unreleased]
 
+### Added
+
+- `KeycloakClient::exchange($subjectToken, $audience, $scope)`: Keycloak's standard token exchange
+  (26.2+, RFC 8693), a user's access token for one of the same user for another audience. A
+  refused exchange throws `ExchangeRefusedException` (a `RequestRefusedException`), told apart from
+  this client's bad credentials (`InvalidClientException`, a 401) and Keycloak being down
+  (`KeycloakUnavailableException`). `KeycloakClient::TOKEN_EXCHANGE` and `ACCESS_TOKEN_TYPE` name
+  the grant and the token type.
+- `KeycloakStub::exchangeClient()`: a client allowed token exchange, answered with the realm's
+  rules (a token the stub signed, the client in its `aud`, an optional audience only with its
+  scope) and the subject's `sub`, `sid` and `username`; `KeycloakStub::$exchanges` records each
+  exchange asked.
+
 ## [0.8.0] - 2026-12-10
 
 ### Added
