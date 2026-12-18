@@ -622,14 +622,16 @@ final class KeycloakBundleTest extends TestCase
      *
      * @param array<string, mixed> $block
      *
-     * @return array{realms: list<string>, audience: ?string, resolver: ?string, by_client: array<string, string>, cookie: ?string}
+     * @return array{realms: list<string>, audience: ?string, leeway: ?int, enforce_at_jwt_type: ?bool, resolvers: array{default: ?string, by_client: array<string, string>, by_realm: array<string, array{default: ?string, by_client: array<string, string>}>}, other_issuers: list<array{url: string, issuer: ?string, resolver: string}>, cookie: ?string, token_extractors: list<string>, success_handler: ?string, failure_handler: ?string}
      */
     private static function firewall(array $block): array
     {
         $node = new ArrayNodeDefinition('keycloak');
         (new KeycloakAuthenticatorFactory())->addConfiguration($node);
 
-        /* @var array{realms: list<string>, audience: ?string, resolver: ?string, by_client: array<string, string>, cookie: ?string} */
-        return (new Processor())->process($node->getNode(true), [$block]);
+        /** @var array{realms: list<string>, audience: ?string, leeway: ?int, enforce_at_jwt_type: ?bool, resolvers: array{default: ?string, by_client: array<string, string>, by_realm: array<string, array{default: ?string, by_client: array<string, string>}>}, other_issuers: list<array{url: string, issuer: ?string, resolver: string}>, cookie: ?string, token_extractors: list<string>, success_handler: ?string, failure_handler: ?string} $config */
+        $config = (new Processor())->process($node->getNode(true), [$block]);
+
+        return $config;
     }
 }

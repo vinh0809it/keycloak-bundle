@@ -188,8 +188,12 @@ final readonly class BrowserLogin
             throw new LoginFailedException('This browser\'s login has expired.');
         }
 
-        /* @var array{state: string, verifier: string, redirect_uri: string, return_to: ?string} $login */
-        return $login;
+        $returnTo = $login['return_to'] ?? null;
+        if (!\is_string($login['state'] ?? null) || !\is_string($login['verifier'] ?? null) || !\is_string($login['redirect_uri'] ?? null) || !(null === $returnTo || \is_string($returnTo))) {
+            throw new LoginFailedException('This browser\'s login cookie is malformed.');
+        }
+
+        return ['state' => $login['state'], 'verifier' => $login['verifier'], 'redirect_uri' => $login['redirect_uri'], 'return_to' => $returnTo];
     }
 
     private function allowsReturnTo(string $url): bool
@@ -234,6 +238,9 @@ final readonly class BrowserLogin
         return null !== $this->clock ? ($this->clock)() : time();
     }
 
+    /**
+     * @param int<1, max> $bytes
+     */
     private static function random(int $bytes): string
     {
         return self::base64Url(random_bytes($bytes));

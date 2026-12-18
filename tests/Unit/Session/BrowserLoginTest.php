@@ -222,10 +222,11 @@ final class BrowserLoginTest extends TestCase
     /** @return array<string, string> */
     private function authorization(RedirectResponse $redirect): array
     {
-        parse_str((string) parse_url($redirect->getTargetUrl(), \PHP_URL_QUERY), $query);
-        $this->challenge = (string) $query['code_challenge'];
+        parse_str((string) parse_url($redirect->getTargetUrl(), \PHP_URL_QUERY), $parsed);
+        /** @var array<string, string> $query */
+        $query = $parsed;
+        $this->challenge = $query['code_challenge'];
 
-        /* @var array<string, string> $query */
         return $query;
     }
 

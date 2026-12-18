@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version may break
 backward compatibility; each such break is listed here.
 
+## [Unreleased]
+
+### Changed
+
+- `CookieOptions` takes a SameSite of `lax`, `strict` or `none` in any case and refuses any other,
+  rather than passing it on to the cookie.
+- A login cookie whose fields are not the ones `BrowserLogin` writes is refused as malformed.
+- CI runs every Monday too, and audits the latest dependencies for advisories (`composer audit`).
+  Its actions are pinned to commit SHAs, which Dependabot keeps up to date. PHPStan runs at level 8
+  over `src` and `tests`.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added
@@ -207,7 +218,7 @@ First release. PHP 8.3+, Symfony 7.4.20+ or 8.1.8+, tested against Keycloak 26.
 - `KeycloakStub`: a test realm with discovery, JWKS, signed tokens and hooks for custom grants and
   endpoints.
 
-[Unreleased]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.9.0...HEAD
 [0.9.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/vinh0809it/keycloak-bundle/compare/v0.6.0...v0.7.0

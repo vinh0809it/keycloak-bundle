@@ -192,7 +192,6 @@ final class KeycloakClientTest extends TestCase
             $this->client('test-api', '')->exchange($this->stub->sign(['sub' => 'u', 'aud' => ['test-api']]), 'other-api');
             self::fail('a client without its secret is refused');
         } catch (InvalidClientException $e) {
-            self::assertNotInstanceOf(ExchangeRefusedException::class, $e);
             self::assertSame(401, $e->status);
         }
     }

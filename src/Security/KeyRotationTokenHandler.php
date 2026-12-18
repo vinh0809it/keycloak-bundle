@@ -49,6 +49,9 @@ final readonly class KeyRotationTokenHandler implements AccessTokenHandlerInterf
     ) {
     }
 
+    /**
+     * @throws KeycloakUnavailableException a provider that could not be reached
+     */
     public function getUserBadgeFrom(#[\SensitiveParameter] string $accessToken): UserBadge
     {
         try {
