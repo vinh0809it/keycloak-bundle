@@ -5,6 +5,10 @@ on:
   push:
     branches:
       - main
+  schedule:
+    # Mondays, 03:17 UTC.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,9 +31,9 @@ jobs:
           - { php: '8.5', symfony: '8.*' }
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           tools: composer, flex
@@ -51,6 +55,24 @@ jobs:
         if: ${{ !matrix.lowest }}
         run: vendor/bin/php-cs-fixer fix --dry-run --diff
 
+  audit:
+    name: Dependency advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.5'
+          tools: composer
+          coverage: none
+
+      - name: Install the latest dependencies
+        run: composer update --no-interaction --no-progress --prefer-dist --no-security-blocking
+
+      - name: Audit
+        run: composer audit --no-interaction
+
   keycloak:
     name: Keycloak ${{ matrix.keycloak }}
     runs-on: ubuntu-latest
@@ -60,7 +82,7 @@ jobs:
         keycloak: ['26.5.5', '26.7.2', '26.8.2']
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Start Keycloak
         run: |
@@ -68,7 +90,7 @@ jobs:
             -v "$PWD/tests/Integration/realm.json:/opt/keycloak/data/import/realm.json:ro" \
             quay.io/keycloak/keycloak:${{ matrix.keycloak }} start-dev --import-realm
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
           tools: composer

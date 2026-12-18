@@ -164,7 +164,9 @@ class KeycloakStub
     public function __invoke(string $method, string $url, array $options): MockResponse
     {
         $path = (string) parse_url($url, \PHP_URL_PATH);
-        parse_str((string) ($options['body'] ?? ''), $form);
+        parse_str((string) ($options['body'] ?? ''), $parsed);
+        /** @var array<string, mixed> $form */
+        $form = $parsed;
         self::$requests[] = $form + ['_path' => $path, '_issuer' => $this->issuer()];
         if (isset(self::$outages[$this->issuer()])) {
             return new MockResponse('', ['http_code' => self::$outages[$this->issuer()]]);

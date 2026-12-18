@@ -13,6 +13,7 @@ use Vinh0809it\KeycloakBundle\Security\RealmTokenHandlerFactory;
 use Vinh0809it\KeycloakBundle\Test\KeycloakStub;
 use Vinh0809it\KeycloakBundle\Tests\Functional\App\AutowiredClient;
 use Vinh0809it\KeycloakBundle\Tests\Functional\App\TestKernel;
+use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\BrowserKit\Cookie;
@@ -36,14 +37,14 @@ final class RealmFirewallTest extends WebTestCase
     protected function setUp(): void
     {
         $this->client = self::createClient();
-        $this->members = self::getContainer()->get('test.realm.members');
-        $this->staff = self::getContainer()->get('test.realm.staff');
+        $this->members = self::realm('members');
+        $this->staff = self::realm('staff');
         KeycloakStub::reset();
     }
 
     public function testASignedTokenIsTheDefaultResolversPrincipal(): void
     {
-        $cache = self::getContainer()->get('cache.app');
+        $cache = self::cache();
         $cache->deleteItem(KeycloakBundle::discoveryCacheKey('main'));
         $cache->deleteItem(KeycloakBundle::discoveryCacheKey('main').'.issuer_keysets');
 
@@ -194,7 +195,7 @@ final class RealmFirewallTest extends WebTestCase
 
     public function testAnOtherIssuersTokenTypeIsItsOwnBusiness(): void
     {
-        $token = self::getContainer()->get('test.realm.legacy')->sign(['sub' => 'sub-1', 'aud' => 'api', 'typ' => 'ID']);
+        $token = self::realm('legacy')->sign(['sub' => 'sub-1', 'aud' => 'api', 'typ' => 'ID']);
         $this->client->request('GET', '/whoami', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
 
         self::assertResponseIsSuccessful();
@@ -212,6 +213,7 @@ final class RealmFirewallTest extends WebTestCase
     {
         $container = self::getContainer();
         $app = $container->get(AutowiredClient::class);
+        self::assertInstanceOf(AutowiredClient::class, $app);
 
         self::assertSame($container->get(KeycloakBundle::CLIENT.'web'), $app->webClient);
         self::assertSame($container->get(KeycloakBundle::BROWSER_LOGIN.'web'), $app->webLogin);
@@ -229,7 +231,7 @@ final class RealmFirewallTest extends WebTestCase
 
     private function legacyToken(): string
     {
-        return self::getContainer()->get('test.realm.legacy')->sign(['sub' => 'sub-1', 'aud' => 'api']);
+        return self::realm('legacy')->sign(['sub' => 'sub-1', 'aud' => 'api']);
     }
 
     /**
@@ -259,7 +261,7 @@ final class RealmFirewallTest extends WebTestCase
     {
         $this->client->request('GET', '/members/whoami', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token()]);
         self::assertResponseIsSuccessful('the verifier holds the realm\'s current key');
-        self::getContainer()->get('cache.app')->deleteItem(KeycloakBundle::discoveryCacheKey('members').'.refetched');
+        self::cache()->deleteItem(KeycloakBundle::discoveryCacheKey('members').'.refetched');
 
         $this->members->rotateKey();
         $this->client->request('GET', '/members/whoami', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token()]);
@@ -272,7 +274,7 @@ final class RealmFirewallTest extends WebTestCase
         $this->client->catchExceptions(true);
         $this->client->request('GET', '/members/whoami', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token()]);
         self::assertResponseIsSuccessful('the keys are cached');
-        self::getContainer()->get('cache.app')->deleteItem(KeycloakBundle::discoveryCacheKey('members').'.refetched');
+        self::cache()->deleteItem(KeycloakBundle::discoveryCacheKey('members').'.refetched');
 
         $this->members->failWith(503);
         $forged = $this->staff->sign(['iss' => TestKernel::MEMBERS, 'sub' => 'sub-1', 'aud' => 'api']);
@@ -282,7 +284,7 @@ final class RealmFirewallTest extends WebTestCase
         $this->client->request('GET', '/members/whoami', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token()]);
         self::assertResponseIsSuccessful('the keys the refetch dropped are back');
 
-        self::getContainer()->get('cache.app')->clear();
+        self::cache()->clear();
         $this->client->request('GET', '/members/whoami', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token()]);
         self::assertResponseStatusCodeSame(500, 'no keys and no realm: a server error, not a sign-out');
         $this->members->recover();
@@ -293,5 +295,21 @@ final class RealmFirewallTest extends WebTestCase
         if (!RealmTokenHandlerFactory::perIssuerKeys()) {
             self::markTestSkipped('This symfony/security-http verifies every token against the keys of every provider.');
         }
+    }
+
+    private static function realm(string $name): KeycloakStub
+    {
+        $realm = self::getContainer()->get('test.realm.'.$name);
+        self::assertInstanceOf(KeycloakStub::class, $realm);
+
+        return $realm;
+    }
+
+    private static function cache(): CacheItemPoolInterface
+    {
+        $cache = self::getContainer()->get('cache.app');
+        self::assertInstanceOf(CacheItemPoolInterface::class, $cache);
+
+        return $cache;
     }
 }

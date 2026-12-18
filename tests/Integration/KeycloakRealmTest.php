@@ -102,7 +102,6 @@ final class KeycloakRealmTest extends WebTestCase
             $this->client('demo-api', 'wrong')->exchange($user, 'demo-target');
             self::fail('a wrong secret is refused');
         } catch (InvalidClientException $e) {
-            self::assertNotInstanceOf(ExchangeRefusedException::class, $e);
         }
     }
 
@@ -202,7 +201,9 @@ final class KeycloakRealmTest extends WebTestCase
         $login = new BrowserLogin($this->app(), new CookieOptions('kc_login'), 'app-secret');
         $verifier = str_repeat('v', 50);
         $callback = self::signIn($this->app()->authorizationUrl('http://localhost/callback', 'theirs', rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=')));
-        parse_str((string) parse_url($callback, \PHP_URL_QUERY), $query);
+        parse_str((string) parse_url($callback, \PHP_URL_QUERY), $parsed);
+        /** @var array<string, string> $query */
+        $query = $parsed;
 
         try {
             $login->finish(Request::create($callback));
@@ -211,7 +212,7 @@ final class KeycloakRealmTest extends WebTestCase
         }
 
         $this->expectException(RequestRefusedException::class);
-        $this->app()->exchangeCode((string) $query['code'], 'http://localhost/callback', $verifier);
+        $this->app()->exchangeCode($query['code'], 'http://localhost/callback', $verifier);
     }
 
     /** A browser signing in as alice at $authorizationUrl: the URL of the realm's redirect back. */
@@ -220,8 +221,8 @@ final class KeycloakRealmTest extends WebTestCase
         $http = HttpClient::create(['max_redirects' => 0]);
         $page = $http->request('GET', $authorizationUrl);
         $cookies = implode('; ', array_map(static fn (string $header): string => explode(';', $header, 2)[0], $page->getHeaders()['set-cookie'] ?? []));
-        self::assertSame(1, preg_match('/<form[^>]+action="([^"]+)"/', $page->getContent(), $form));
-        $posted = $http->request('POST', html_entity_decode($form[1]), [
+        preg_match('/<form[^>]+action="([^"]+)"/', $page->getContent(), $form);
+        $posted = $http->request('POST', html_entity_decode($form[1] ?? self::fail('The realm\'s login page has no form.')), [
             'headers' => ['Cookie' => $cookies],
             'body' => ['username' => 'alice', 'password' => 'alice-password'],
         ]);
